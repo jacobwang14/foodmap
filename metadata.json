@@ -1,0 +1,6 @@
+{
+  "name": "今天吃什麼 | foodmap.app 美食地圖",
+  "description": "探索方圓 10 公里內 Google 評價 4.0 星以上的精選美食，支援即時定位、多條件篩選與老虎機隨機抽籤，一秒解決今天吃什麼的煩惱。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
