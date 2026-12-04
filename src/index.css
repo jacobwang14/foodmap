@@ -17,6 +17,33 @@
   }
 }
 
+/* Leaflet map visual polish to match warm ivory & coral palette */
+.leaflet-container {
+  font-family: var(--font-sans);
+  background: #EFE9DF;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 16px;
+  border: 1px solid #E8DFD3;
+  box-shadow: 0 14px 32px -12px rgba(31, 29, 26, 0.25);
+  padding: 4px;
+}
+
+.leaflet-popup-content {
+  margin: 10px 12px;
+}
+
+.leaflet-popup-tip {
+  background: #FFFFFF;
+}
+
+.foodmap-center-marker,
+.foodmap-restaurant-marker {
+  background: transparent;
+  border: none;
+}
+
 /* Custom warm scrollbar for lists and modals */
 ::-webkit-scrollbar {
   width: 8px;

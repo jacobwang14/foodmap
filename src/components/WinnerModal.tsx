@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Clock,
@@ -6,7 +6,6 @@ import {
   MapPin,
   RefreshCw,
   Star,
-  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { FOOD_CATEGORIES, type RestaurantPlace } from '../types/foodmap';
@@ -31,13 +30,6 @@ export function WinnerModal({
   onClose,
   onRedraw,
 }: WinnerModalProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  // Reset image fallback state when winner changes
-  useEffect(() => {
-    setImgFailed(false);
-  }, [winner?.id]);
-
   // Allow ESC key to close modal
   useEffect(() => {
     if (!isOpen) return;
@@ -62,7 +54,7 @@ export function WinnerModal({
           role="dialog"
           aria-modal="true"
           aria-labelledby="winner-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1000] flex items-center justify-center p-4"
         >
           {/* Backdrop */}
           <motion.div
@@ -136,54 +128,33 @@ export function WinnerModal({
             ) : (
               /* Grand Winner Reveal Phase */
               <div>
-                {/* Hero Photo */}
-                <div className="relative h-56 w-full bg-[#EFE7DB] overflow-hidden">
-                  {activePlace.photoUrl && !imgFailed ? (
-                    <>
-                      <img
-                        src={activePlace.photoUrl}
-                        alt={`${activePlace.name} 餐廳照片`}
-                        referrerPolicy="no-referrer"
-                        onError={() => setImgFailed(true)}
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
-                      {activePlace.photoAttributions.length > 0 && (
-                        <div className="absolute top-3.5 left-4 bg-black/50 backdrop-blur-xs text-[10px] text-white/90 px-2 py-0.5 rounded">
-                          照片：{activePlace.photoAttributions[0].displayName}
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#F4E6D6] to-[#E9D5C2] text-[#7A6A5B]">
-                      <UtensilsCrossed className="w-10 h-10 mb-2 text-[#E85535]/75" />
-                      <span className="text-sm font-semibold">
-                        {category?.emoji} {category?.label}
-                      </span>
+                {/* Warm Editorial Winner Banner */}
+                <div
+                  className={`relative px-6 pt-7 pb-6 bg-gradient-to-br ${
+                    category?.accentGradient ?? 'from-[#F7EFE4] to-[#EDE2D3]'
+                  } border-b border-[#E8DFD3]`}
+                >
+                  <div className="flex items-start justify-between gap-4 pr-8">
+                    <div>
+                      <p className="text-xs font-bold text-[#C83B1D] tracking-wide">
+                        🎉 今天就決定吃這間！
+                      </p>
+                      <h3
+                        id="winner-modal-title"
+                        className="mt-1.5 text-2xl font-extrabold leading-tight text-[#1F1D1A]"
+                      >
+                        {activePlace.name}
+                      </h3>
+                      <p className="mt-2 text-sm text-[#4F4338] leading-relaxed">
+                        {activePlace.highlight}
+                      </p>
                     </div>
-                  )}
-
-                  {/* Overlay Title */}
-                  <div className="absolute bottom-4 left-6 right-6">
-                    <p
-                      className={`text-xs font-semibold tracking-wide ${
-                        activePlace.photoUrl && !imgFailed
-                          ? 'text-[#FFD5C8]'
-                          : 'text-[#C83B1D]'
-                      }`}
+                    <span
+                      aria-hidden="true"
+                      className="text-4xl sm:text-5xl leading-none shrink-0 select-none"
                     >
-                      🎉 今天就決定吃這間！
-                    </p>
-                    <h3
-                      id="winner-modal-title"
-                      className={`mt-1 text-2xl font-extrabold leading-tight ${
-                        activePlace.photoUrl && !imgFailed
-                          ? 'text-white'
-                          : 'text-[#1F1D1A]'
-                      }`}
-                    >
-                      {activePlace.name}
-                    </h3>
+                      {category?.emoji ?? '🍽️'}
+                    </span>
                   </div>
                 </div>
 
@@ -205,20 +176,16 @@ export function WinnerModal({
                     <span aria-hidden="true" className="text-[#C8BEB0]">·</span>
                     <span
                       className={
-                        activePlace.isOpen24Hours || activePlace.isOpenNow === true
+                        activePlace.isOpen24Hours || activePlace.isOpenNow
                           ? 'text-[#147A50] font-semibold'
-                          : activePlace.isOpenNow === false
-                            ? 'text-[#78716C]'
-                            : 'text-[#6B645B]'
+                          : 'text-[#78716C]'
                       }
                     >
                       {activePlace.isOpen24Hours
                         ? '24小時營業'
-                        : activePlace.isOpenNow === true
+                        : activePlace.isOpenNow
                           ? '目前營業中'
-                          : activePlace.isOpenNow === false
-                            ? '目前休息中'
-                            : '營業時間依現場'}
+                          : '目前休息中'}
                     </span>
                   </div>
 
@@ -228,12 +195,15 @@ export function WinnerModal({
                       <MapPin className="w-4 h-4 text-[#E85535] mt-0.5 shrink-0" />
                       <span>{activePlace.address}</span>
                     </div>
-                    {activePlace.todayHoursText && (
-                      <div className="flex items-start gap-2 text-xs text-[#6B645B]">
-                        <Clock className="w-4 h-4 text-[#8C8378] mt-0.5 shrink-0" />
-                        <span>{activePlace.todayHoursText}</span>
-                      </div>
-                    )}
+                    <div className="flex items-start gap-2 text-xs text-[#6B645B]">
+                      <Clock className="w-4 h-4 text-[#8C8378] mt-0.5 shrink-0" />
+                      <span>
+                        營業時間：{activePlace.todayHoursText}
+                        {activePlace.isOpenLateNight && !activePlace.isOpen24Hours
+                          ? '（深夜營業）'
+                          : ''}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Primary Navigation CTA & Redraw CTA */}

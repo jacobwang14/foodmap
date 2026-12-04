@@ -4,6 +4,7 @@ interface CategoryGridProps {
   selectedCategoryId: FoodCategoryId | null;
   rouletteCategoryId: FoodCategoryId | null;
   isSpinningCategory: boolean;
+  categoryCounts?: Partial<Record<FoodCategoryId, number>>;
   onSelectCategory: (id: FoodCategoryId) => void;
   onSpinRandomCategory: () => void;
 }
@@ -12,6 +13,7 @@ export function CategoryGrid({
   selectedCategoryId,
   rouletteCategoryId,
   isSpinningCategory,
+  categoryCounts,
   onSelectCategory,
   onSpinRandomCategory,
 }: CategoryGridProps) {
@@ -35,6 +37,7 @@ export function CategoryGrid({
         {FOOD_CATEGORIES.map((category) => {
           const isSelected = selectedCategoryId === category.id;
           const isRouletteActive = rouletteCategoryId === category.id;
+          const count = categoryCounts?.[category.id];
 
           return (
             <button
@@ -43,7 +46,7 @@ export function CategoryGrid({
               disabled={isSpinningCategory}
               onClick={() => onSelectCategory(category.id)}
               aria-pressed={isSelected}
-              className={`group relative flex flex-col items-center justify-center gap-2 px-3 py-4 rounded-2xl border text-center transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E85535] ${
+              className={`group relative flex flex-col items-center justify-center gap-1.5 px-3 py-4 rounded-2xl border text-center transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E85535] ${
                 isRouletteActive
                   ? 'bg-[#FFF0EA] border-[#E85535] ring-2 ring-[#E85535] scale-[1.03] shadow-[0_10px_24px_-8px_rgba(232,85,53,0.45)]'
                   : isSelected
@@ -66,6 +69,17 @@ export function CategoryGrid({
               >
                 {category.label}
               </span>
+              {typeof count === 'number' && (
+                <span
+                  className={`text-[11px] font-medium tabular-nums ${
+                    isSelected || isRouletteActive
+                      ? 'text-[#C83B1D]/85'
+                      : 'text-[#7A7268]'
+                  }`}
+                >
+                  {count} 間
+                </span>
+              )}
             </button>
           );
         })}

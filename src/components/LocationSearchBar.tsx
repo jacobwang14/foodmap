@@ -1,9 +1,7 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { useMapsLibrary } from '@vis.gl/react-google-maps';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, MapPin, Search } from 'lucide-react';
-import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
+import { TAIWAN_LOCATIONS, type TaiwanLocationPreset } from '../data/taiwanLocations';
 import { QUICK_DISTRICTS, type SearchCenter } from '../types/foodmap';
-import { isMapsQuotaError } from '../utils/geo';
 
 interface LocationSearchBarProps {
   center: SearchCenter;
@@ -14,11 +12,9 @@ export function LocationSearchBar({
   center,
   onCenterChange,
 }: LocationSearchBarProps) {
-  const placesLib = useMapsLibrary('places');
-
   const [inputValue, setInputValue] = useState(center.label);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [isResolvingText, setIsResolvingText] = useState(false);
+  const [isSearchingRemote, setIsSearchingRemote] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'info' | 'error';
     text: string;
@@ -45,160 +41,125 @@ export function LocationSearchBar({
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, []);
 
-  const shouldQueryAutocomplete =
-    isDropdownOpen &&
-    inputValue.trim().length >= 2 &&
-    inputValue.trim() !== center.label;
+  // Instant local Taiwan location matching
+  const matchedLocations = useMemo(() => {
+    const q = inputValue.trim().toLowerCase();
+    if (!q) {
+      return TAIWAN_LOCATIONS.slice(0, 6);
+    }
+    return TAIWAN_LOCATIONS.filter((loc) => {
+      if (loc.label.toLowerCase().includes(q)) return true;
+      if (loc.regionHint?.toLowerCase().includes(q)) return true;
+      return loc.keywords.some((kw) => kw.toLowerCase().includes(q) || q.includes(kw.toLowerCase()));
+    }).slice(0, 6);
+  }, [inputValue]);
 
-  const { suggestions, isLoading: isSuggesting, resetSession } =
-    useAutocompleteSuggestions(inputValue, shouldQueryAutocomplete);
-
-  const handleSelectSuggestion = useCallback(
-    async (suggestion: google.maps.places.AutocompleteSuggestion) => {
-      if (!suggestion.placePrediction) return;
-      const place = suggestion.placePrediction.toPlace();
-      setIsResolvingText(true);
+  const selectPreset = useCallback(
+    (loc: TaiwanLocationPreset | SearchCenter) => {
       setIsDropdownOpen(false);
       setStatusMessage(null);
-
-      try {
-        await place.fetchFields({
-          fields: ['displayName', 'formattedAddress', 'location'],
-        });
-        if (place.location) {
-          const lat =
-            typeof place.location.lat === 'function'
-              ? place.location.lat()
-              : Number(place.location.lat);
-          const lng =
-            typeof place.location.lng === 'function'
-              ? place.location.lng()
-              : Number(place.location.lng);
-          const label =
-            place.displayName ||
-            suggestion.placePrediction.mainText?.text ||
-            inputValue.trim();
-
-          onCenterChange({
-            lat,
-            lng,
-            label,
-            isCurrentLocation: false,
-          });
-          setInputValue(label);
-        }
-        resetSession();
-      } catch (err) {
-        if (isMapsQuotaError(err)) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-          setStatusMessage({
-            type: 'error',
-            text: 'Google Maps API 配額已達上限，請稍後再試。',
-          });
-        } else {
-          setStatusMessage({
-            type: 'error',
-            text: '無法取得該地點座標，請重新選擇或輸入其他台灣地區。',
-          });
-        }
-        console.error('Place fetchFields failed:', err);
-      } finally {
-        setIsResolvingText(false);
-      }
+      setInputValue(loc.label);
+      onCenterChange({
+        lat: loc.lat,
+        lng: loc.lng,
+        label: loc.label,
+        regionHint: loc.regionHint,
+      });
     },
-    [inputValue, onCenterChange, resetSession]
+    [onCenterChange]
   );
 
-  const handleManualSubmit = useCallback(
+  const handleSubmit = useCallback(
     async (e: FormEvent) => {
       e.preventDefault();
       const query = inputValue.trim();
       if (!query) return;
 
-      // Match quick district shortcut immediately without spending API calls
-      const preset = QUICK_DISTRICTS.find(
-        (d) => d.label === query || query.includes(d.label)
-      );
-      if (preset && preset.label === query) {
-        setIsDropdownOpen(false);
-        setStatusMessage(null);
-        onCenterChange(preset);
-        return;
-      }
-
-      if (!placesLib) {
-        setStatusMessage({
-          type: 'error',
-          text: '地圖服務載入中，請稍候片刻再搜尋。',
-        });
-        return;
-      }
-
-      setIsResolvingText(true);
       setIsDropdownOpen(false);
       setStatusMessage(null);
 
-      try {
-        const { Place } = placesLib;
-        const { places } = await Place.searchByText({
-          textQuery: query.includes('台灣') ? query : `台灣 ${query}`,
-          fields: ['displayName', 'formattedAddress', 'location'],
-          maxResultCount: 1,
-          language: 'zh-TW',
-          region: 'TW',
-          internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
-        });
+      // 1. Check instant local Taiwan presets first
+      const qLower = query.toLowerCase();
+      const exactOrTopLocal = TAIWAN_LOCATIONS.find(
+        (loc) =>
+          loc.label.toLowerCase() === qLower ||
+          loc.keywords.some((kw) => kw.toLowerCase() === qLower)
+      );
 
-        const top = places?.[0];
-        if (top?.location) {
-          const lat =
-            typeof top.location.lat === 'function'
-              ? top.location.lat()
-              : Number(top.location.lat);
-          const lng =
-            typeof top.location.lng === 'function'
-              ? top.location.lng()
-              : Number(top.location.lng);
-          const label = top.displayName || query;
-
-          onCenterChange({
-            lat,
-            lng,
-            label,
-            isCurrentLocation: false,
-          });
-          setInputValue(label);
-        } else {
-          setStatusMessage({
-            type: 'error',
-            text: `找不到「${query}」的位置，請嘗試輸入行政區或地標名稱（例如：台北信義區、台中逢甲）。`,
-          });
-        }
-      } catch (err) {
-        if (isMapsQuotaError(err)) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-          setStatusMessage({
-            type: 'error',
-            text: 'Google Maps API 配額已達上限，請稍後再試。',
-          });
-        } else {
-          setStatusMessage({
-            type: 'error',
-            text: '地點定位失敗，請確認網路連線或稍後再試。',
-          });
-        }
-        console.error('Manual location search failed:', err);
-      } finally {
-        setIsResolvingText(false);
+      if (exactOrTopLocal) {
+        selectPreset(exactOrTopLocal);
+        return;
       }
+
+      const partialLocal = TAIWAN_LOCATIONS.find(
+        (loc) =>
+          loc.label.toLowerCase().includes(qLower) ||
+          loc.keywords.some((kw) => kw.toLowerCase().includes(qLower) || qLower.includes(kw.toLowerCase()))
+      );
+
+      // 2. Try free OpenStreetMap Nominatim geocoding for specific street/landmark names
+      setIsSearchingRemote(true);
+      try {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&countrycodes=tw&accept-language=zh-TW&limit=1&q=${encodeURIComponent(
+            query
+          )}`,
+          {
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+            },
+          }
+        );
+        window.clearTimeout(timeoutId);
+
+        if (res.ok) {
+          const data = (await res.json()) as Array<{
+            lat: string;
+            lon: string;
+            display_name?: string;
+          }>;
+          if (data.length > 0) {
+            const first = data[0];
+            const lat = Number(first.lat);
+            const lng = Number(first.lon);
+            if (Number.isFinite(lat) && Number.isFinite(lng)) {
+              onCenterChange({
+                lat,
+                lng,
+                label: query,
+                regionHint: first.display_name?.split(',').slice(0, 2).join('・'),
+              });
+              setIsSearchingRemote(false);
+              return;
+            }
+          }
+        }
+      } catch {
+        // Fall through cleanly to local partial match or helpful message
+      } finally {
+        setIsSearchingRemote(false);
+      }
+
+      if (partialLocal) {
+        selectPreset(partialLocal);
+        return;
+      }
+
+      setStatusMessage({
+        type: 'error',
+        text: `找不到「${query}」的座標，請嘗試輸入台灣縣市或熱門商圈（例如：台北市、西門町、板橋、台中市、台南市、高雄市）。`,
+      });
     },
-    [inputValue, onCenterChange, placesLib]
+    [inputValue, onCenterChange, selectPreset]
   );
 
   return (
     <div className="space-y-3" ref={containerRef}>
-      {/* Full-Width Direct Location Search Box with Places Autocomplete */}
-      <form onSubmit={handleManualSubmit} className="relative w-full">
+      {/* Full-Width Direct Location Search Box (100% Free, Zero API Key) */}
+      <form onSubmit={handleSubmit} className="relative w-full">
         <div className="flex items-center bg-white border border-[#E2D9CC] rounded-xl focus-within:border-[#E85535] focus-within:ring-2 focus-within:ring-[#E85535]/20 transition-all shadow-xs">
           <MapPin className="w-4 h-4 text-[#E85535] ml-3.5 shrink-0" />
           <input
@@ -209,16 +170,16 @@ export function LocationSearchBar({
               setInputValue(e.target.value);
               setIsDropdownOpen(true);
             }}
-            placeholder="輸入地點、商圈或區域，例如：台北市、信義區、逢甲夜市..."
+            placeholder="輸入台灣地點、商圈或區域（例如：台北市、西門町、台中市）"
             aria-label="搜尋地點或區域"
             className="w-full py-3 px-2.5 text-sm text-[#1F1D1A] placeholder:text-[#9E958A] bg-transparent focus:outline-none"
           />
           <button
             type="submit"
-            disabled={isResolvingText || !inputValue.trim()}
+            disabled={isSearchingRemote || !inputValue.trim()}
             className="mr-1.5 px-4 py-2 rounded-lg bg-[#E85535] hover:bg-[#D14324] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold transition-all inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 shadow-[0_4px_12px_-4px_rgba(232,85,53,0.55)]"
           >
-            {isResolvingText ? (
+            {isSearchingRemote ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Search className="w-3.5 h-3.5" />
@@ -227,43 +188,32 @@ export function LocationSearchBar({
           </button>
         </div>
 
-        {/* Autocomplete Dropdown */}
-        {isDropdownOpen && (suggestions.length > 0 || isSuggesting) && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white border border-[#E6DDD0] rounded-xl shadow-[0_16px_36px_-12px_rgba(31,29,26,0.2)] overflow-hidden">
-            {isSuggesting && suggestions.length === 0 ? (
-              <div className="px-4 py-3 text-xs text-[#6B645B] flex items-center gap-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85535]" />
-                <span>正在搜尋台灣地點建議...</span>
-              </div>
-            ) : (
-              <ul className="divide-y divide-[#F3EDE3] max-h-60 overflow-y-auto">
-                {suggestions.map((item) => {
-                  const pred = item.placePrediction;
-                  if (!pred) return null;
-                  return (
-                    <li key={pred.placeId || pred.text.text}>
-                      <button
-                        type="button"
-                        onClick={() => void handleSelectSuggestion(item)}
-                        className="w-full text-left px-4 py-2.5 hover:bg-[#FAF5EE] transition-colors flex items-start gap-2.5 cursor-pointer"
-                      >
-                        <MapPin className="w-4 h-4 text-[#E85535] mt-0.5 shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-[#1F1D1A] truncate">
-                            {pred.mainText?.text || pred.text.text}
-                          </div>
-                          {pred.secondaryText?.text && (
-                            <div className="text-xs text-[#7A7268] truncate">
-                              {pred.secondaryText.text}
-                            </div>
-                          )}
+        {/* Instant Local Autocomplete Dropdown */}
+        {isDropdownOpen && matchedLocations.length > 0 && (
+          <div className="absolute left-0 right-0 top-full mt-1.5 z-[500] bg-white border border-[#E6DDD0] rounded-xl shadow-[0_16px_36px_-12px_rgba(31,29,26,0.2)] overflow-hidden">
+            <ul className="divide-y divide-[#F3EDE3] max-h-60 overflow-y-auto">
+              {matchedLocations.map((loc) => (
+                <li key={loc.label}>
+                  <button
+                    type="button"
+                    onClick={() => selectPreset(loc)}
+                    className="w-full text-left px-4 py-2.5 hover:bg-[#FAF5EE] transition-colors flex items-start gap-2.5 cursor-pointer"
+                  >
+                    <MapPin className="w-4 h-4 text-[#E85535] mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[#1F1D1A] truncate">
+                        {loc.label}
+                      </div>
+                      {loc.regionHint && (
+                        <div className="text-xs text-[#7A7268] truncate">
+                          {loc.regionHint}
                         </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                      )}
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </form>
@@ -277,11 +227,7 @@ export function LocationSearchBar({
             <button
               key={district.label}
               type="button"
-              onClick={() => {
-                setStatusMessage(null);
-                setIsDropdownOpen(false);
-                onCenterChange(district);
-              }}
+              onClick={() => selectPreset(district)}
               className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 isActive
                   ? 'bg-[#FFF1EC] text-[#C83B1D] font-semibold'

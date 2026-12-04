@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { APIProvider } from '@vis.gl/react-google-maps';
-import { AlertCircle, Dices, RefreshCw, RotateCcw } from 'lucide-react';
+import { Dices, RotateCcw } from 'lucide-react';
 import { CategoryGrid } from './components/CategoryGrid';
 import { FilterBar } from './components/FilterBar';
 import { FoodMapView } from './components/FoodMapView';
 import { LocationSearchBar } from './components/LocationSearchBar';
 import { RestaurantCard } from './components/RestaurantCard';
 import { WinnerModal } from './components/WinnerModal';
-import { useNearbyRestaurants } from './hooks/useNearbyRestaurants';
+import { TAIWAN_RESTAURANTS } from './data/taiwanRestaurants';
 import {
   DEFAULT_CENTER,
   FOOD_CATEGORIES,
@@ -16,9 +15,12 @@ import {
   type RestaurantPlace,
   type SearchCenter,
 } from './types/foodmap';
-import { computeRecommendationScore } from './utils/geo';
-
-const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string) || '';
+import {
+  calculateDistanceKm,
+  computeRecommendationScore,
+  getTaiwanMinutesOfDay,
+  hydrateRestaurant,
+} from './utils/geo';
 
 const INITIAL_FILTERS: FilterState = {
   maxDistanceKm: 10,
@@ -27,12 +29,16 @@ const INITIAL_FILTERS: FilterState = {
   sortBy: 'recommended',
 };
 
-function FoodMapWorkspace() {
+export default function App() {
   const [center, setCenter] = useState<SearchCenter>(DEFAULT_CENTER);
   const [filters, setFilters] = useState<FilterState>(INITIAL_FILTERS);
   const [selectedCategoryId, setSelectedCategoryId] =
     useState<FoodCategoryId | null>('ramen');
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
+  const [showAllResults, setShowAllResults] = useState(false);
+  const [nowMinutesTw, setNowMinutesTw] = useState<number>(() =>
+    getTaiwanMinutesOfDay()
+  );
 
   // Category random roulette state
   const [isSpinningCategory, setIsSpinningCategory] = useState(false);
@@ -51,10 +57,13 @@ function FoodMapWorkspace() {
   );
   const restaurantTimersRef = useRef<number[]>([]);
 
-  const { restaurants, isLoading, error, retry } = useNearbyRestaurants(
-    center,
-    selectedCategoryId
-  );
+  // Keep Taiwan local time updated every minute for accurate open/closed status
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setNowMinutesTw(getTaiwanMinutesOfDay());
+    }, 60000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   // Clean up any active animation timers on unmount
   useEffect(() => {
@@ -64,14 +73,52 @@ function FoodMapWorkspace() {
     };
   }, []);
 
-  // Apply the 4 dropdown filters & sorting instantaneously on client side
+  // Count all 4.0★+ restaurants within 10 km per category for instant visibility
+  const { categoryCountsWithin10Km, totalWithin10Km } = useMemo(() => {
+    const counts: Record<FoodCategoryId, number> = {
+      fried: 0,
+      ramen: 0,
+      hotpot: 0,
+      western: 0,
+      bbq: 0,
+      brunch: 0,
+      burger: 0,
+      taiwanese: 0,
+      japanese: 0,
+      korean: 0,
+    };
+    let total = 0;
+
+    for (const seed of TAIWAN_RESTAURANTS) {
+      if (seed.rating < 4.0) continue;
+      const dist = calculateDistanceKm(center, seed.location);
+      if (dist <= 10.0) {
+        counts[seed.categoryId] += 1;
+        total += 1;
+      }
+    }
+
+    return { categoryCountsWithin10Km: counts, totalWithin10Km: total };
+  }, [center]);
+
+  // Hydrate all restaurants within 10 km & >= 4.0 stars for the active category
+  const nearbyCategoryRestaurants = useMemo(() => {
+    if (!selectedCategoryId) return [];
+
+    return TAIWAN_RESTAURANTS.filter(
+      (seed) => seed.categoryId === selectedCategoryId && seed.rating >= 4.0
+    )
+      .map((seed) => hydrateRestaurant(seed, center, nowMinutesTw))
+      .filter((place) => place.distanceKm <= 10.0);
+  }, [center, selectedCategoryId, nowMinutesTw]);
+
+  // Apply the 4 dropdown filters & sorting instantaneously
   const filteredRestaurants = useMemo(() => {
-    const filtered = restaurants.filter((place) => {
-      if (place.rating < 4.0) return false;
+    const filtered = nearbyCategoryRestaurants.filter((place) => {
       if (place.distanceKm > filters.maxDistanceKm) return false;
 
       if (filters.openStatus === 'open_now') {
-        if (!(place.isOpenNow === true || place.isOpen24Hours)) return false;
+        if (!(place.isOpenNow || place.isOpen24Hours)) return false;
       } else if (filters.openStatus === 'late_night') {
         if (!place.isOpenLateNight) return false;
       } else if (filters.openStatus === '24h') {
@@ -102,7 +149,7 @@ function FoodMapWorkspace() {
     });
 
     return sorted;
-  }, [restaurants, filters]);
+  }, [nearbyCategoryRestaurants, filters]);
 
   // Clear selected marker if filtered out
   useEffect(() => {
@@ -122,6 +169,7 @@ function FoodMapWorkspace() {
   const handleCenterChange = useCallback((nextCenter: SearchCenter) => {
     setCenter(nextCenter);
     setSelectedPlaceId(null);
+    setShowAllResults(false);
   }, []);
 
   const handleSelectCategory = useCallback((id: FoodCategoryId) => {
@@ -131,6 +179,7 @@ function FoodMapWorkspace() {
     setRouletteCategoryId(null);
     setSelectedCategoryId(id);
     setSelectedPlaceId(null);
+    setShowAllResults(false);
   }, []);
 
   // 11th Button: 🎲 我吃什麼都行！ random category roulette animation
@@ -195,7 +244,6 @@ function FoodMapWorkspace() {
       setIsRollingRestaurant(true);
       setWinner(null);
 
-      // Single restaurant: reveal cleanly after short suspense
       if (filteredRestaurants.length === 1) {
         setRollingCandidate(finalWinner);
         setHighlightedPlaceId(finalWinner.id);
@@ -220,7 +268,8 @@ function FoodMapWorkspace() {
           const currentPick = isLast
             ? finalWinner
             : filteredRestaurants[
-                (step * 2 + Math.floor(Math.random() * filteredRestaurants.length)) %
+                (step * 2 +
+                  Math.floor(Math.random() * filteredRestaurants.length)) %
                   filteredRestaurants.length
               ];
 
@@ -267,7 +316,7 @@ function FoodMapWorkspace() {
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#1F1D1A]">
       {/* Strict 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-[#FAF7F2]/95 backdrop-blur-md border-b border-[#EAE1D5]">
+      <header className="sticky top-0 z-[600] bg-[#FAF7F2]/95 backdrop-blur-md border-b border-[#EAE1D5]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <a
@@ -323,7 +372,7 @@ function FoodMapWorkspace() {
 
       <main id="top" className="flex-1">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
-          {/* 1. Location & Interactive Google Map Hero Section */}
+          {/* 1. Location & Interactive Leaflet OpenStreetMap Hero Section */}
           <section
             id="map-section"
             aria-labelledby="hero-heading"
@@ -341,7 +390,7 @@ function FoodMapWorkspace() {
                   你到底在選擇什麼?
                 </h1>
                 <p className="mt-3 text-sm sm:text-[15px] text-[#5C554D] leading-relaxed">
-                  自動鎖定方圓 10 公里內 Google 評價 <strong className="text-[#1F1D1A]">4.0 顆星以上</strong>的真實好評餐廳，自由篩選或交給命運一秒抽籤。
+                  自動鎖定方圓 10 公里內評價 <strong className="text-[#1F1D1A]">4.0 顆星以上</strong>的台灣精選好評餐廳，自由篩選或交給命運一秒抽籤。
                 </p>
 
                 <div className="mt-6">
@@ -352,15 +401,13 @@ function FoodMapWorkspace() {
                 </div>
               </div>
 
-              {/* Concise Summary Line (Zero-Pill Discipline) */}
-              <div className="mt-6 pt-4 border-t border-[#F2ECE2] flex items-center justify-between text-xs text-[#6B645B] tabular-nums">
+              {/* Concise Summary Line */}
+              <div className="mt-6 pt-4 border-t border-[#F2ECE2] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B645B] tabular-nums">
                 <span>
-                  目前搜尋中心：<strong className="text-[#1F1D1A]">{center.label}</strong>
+                  目前中心：<strong className="text-[#1F1D1A]">{center.label}</strong>
                 </span>
                 <span>
-                  {activeCategory
-                    ? `${activeCategory.emoji} ${activeCategory.shortLabel}`
-                    : '尚未選擇類別'}
+                  10 公里內收錄 <strong className="text-[#E85535]">{totalWithin10Km}</strong> 間 4.0★+ 店家
                 </span>
               </div>
             </div>
@@ -382,9 +429,9 @@ function FoodMapWorkspace() {
             <FilterBar
               filters={filters}
               onChange={setFilters}
-              totalCount={restaurants.length}
+              totalCount={nearbyCategoryRestaurants.length}
               filteredCount={filteredRestaurants.length}
-              isLoading={isLoading}
+              isLoading={false}
             />
           </div>
 
@@ -393,6 +440,7 @@ function FoodMapWorkspace() {
             selectedCategoryId={selectedCategoryId}
             rouletteCategoryId={rouletteCategoryId}
             isSpinningCategory={isSpinningCategory}
+            categoryCounts={categoryCountsWithin10Km}
             onSelectCategory={handleSelectCategory}
             onSpinRandomCategory={handleSpinRandomCategory}
           />
@@ -421,16 +469,15 @@ function FoodMapWorkspace() {
                   )}
                 </h2>
                 <p className="mt-1 text-sm text-[#6B645B] tabular-nums">
-                  {isLoading
-                    ? '正在即時查詢附近 4.0★ 以上高評價店家...'
-                    : `顯示 ${filteredRestaurants.length} 間符合條件的 4.0★ 以上餐廳（方圓 ${filters.maxDistanceKm} 公里內）`}
+                  顯示 {filteredRestaurants.length} 間符合條件的 4.0★ 以上餐廳（方圓{' '}
+                  {filters.maxDistanceKm} 公里內）
                 </p>
               </div>
 
               {/* Standout Ultimate Draw CTA */}
               <button
                 type="button"
-                disabled={isLoading || filteredRestaurants.length === 0}
+                disabled={filteredRestaurants.length === 0}
                 onClick={() => startRestaurantLottery()}
                 className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#E85535] hover:bg-[#D14324] active:scale-[0.99] text-white font-bold text-sm sm:text-[15px] shadow-[0_12px_26px_-8px_rgba(232,85,53,0.6)] transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E85535]"
               >
@@ -441,57 +488,8 @@ function FoodMapWorkspace() {
               </button>
             </div>
 
-            {/* Error State */}
-            {error && (
-              <div
-                role="alert"
-                className="bg-white border border-[#EBC6BD] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-              >
-                <div className="flex items-start gap-3">
-                  <AlertCircle className="w-5 h-5 text-[#C83B1D] mt-0.5 shrink-0" />
-                  <div>
-                    <h3 className="text-sm font-bold text-[#1F1D1A]">
-                      暫時無法取得餐廳資料
-                    </h3>
-                    <p className="text-xs text-[#6B645B] mt-1">{error}</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={retry}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F1D1A] hover:bg-[#38332E] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>重新載入</span>
-                </button>
-              </div>
-            )}
-
-            {/* Loading Skeleton Grid */}
-            {isLoading && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {Array.from({ length: 6 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="bg-white rounded-2xl border border-[#EBE4DA] overflow-hidden animate-pulse"
-                  >
-                    <div className="h-44 bg-[#EFE8DC]" />
-                    <div className="p-5 space-y-3">
-                      <div className="h-3.5 w-2/3 bg-[#EFE8DC] rounded" />
-                      <div className="h-5 w-4/5 bg-[#E6DDD0] rounded" />
-                      <div className="h-3.5 w-full bg-[#F3EDE3] rounded" />
-                      <div className="pt-3 flex gap-2.5">
-                        <div className="h-9 flex-1 bg-[#F3EDE3] rounded-xl" />
-                        <div className="h-9 flex-[1.35] bg-[#E6DDD0] rounded-xl" />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
             {/* Empty Filter Result State */}
-            {!isLoading && !error && filteredRestaurants.length === 0 && (
+            {filteredRestaurants.length === 0 && (
               <div className="bg-white border border-[#E8DFD3] rounded-3xl p-10 text-center max-w-xl mx-auto">
                 <div className="w-12 h-12 rounded-2xl bg-[#FFF1EC] text-[#E85535] flex items-center justify-center mx-auto mb-4">
                   <Dices className="w-6 h-6" />
@@ -500,7 +498,9 @@ function FoodMapWorkspace() {
                   目前條件下沒有符合的 4.0★ 以上餐廳
                 </h3>
                 <p className="mt-2 text-sm text-[#6B645B] leading-relaxed">
-                  建議放寬距離範圍、將營業狀態或價格區間調整為「不限」，或切換其他料理類別試試看。
+                  {nearbyCategoryRestaurants.length === 0
+                    ? `「${center.label}」方圓 10 公里內暫無此類別收錄店家，建議切換至台北、新北、桃園、新竹、台中、彰化、嘉義、台南、高雄、屏東、宜蘭、基隆或花蓮探索。`
+                    : '建議放寬距離範圍、將營業狀態或價格區間調整為「不限」，或切換其他料理類別試試看。'}
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                   {hasActiveNonDefaultFilters && (
@@ -511,6 +511,15 @@ function FoodMapWorkspace() {
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>重設篩選條件</span>
+                    </button>
+                  )}
+                  {nearbyCategoryRestaurants.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleCenterChange(DEFAULT_CENTER)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1F1D1A] hover:bg-[#E85535] text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <span>回到台北市探索</span>
                     </button>
                   )}
                   <button
@@ -525,24 +534,42 @@ function FoodMapWorkspace() {
             )}
 
             {/* Restaurant Cards Grid */}
-            {!isLoading && !error && filteredRestaurants.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {filteredRestaurants.map((place) => (
-                  <RestaurantCard
-                    key={place.id}
-                    place={place}
-                    isSelected={selectedPlaceId === place.id}
-                    isLotteryHighlight={highlightedPlaceId === place.id}
-                    onFocusOnMap={handleFocusOnMap}
-                  />
-                ))}
+            {filteredRestaurants.length > 0 && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {(showAllResults
+                    ? filteredRestaurants
+                    : filteredRestaurants.slice(0, 24)
+                  ).map((place) => (
+                    <RestaurantCard
+                      key={place.id}
+                      place={place}
+                      isSelected={selectedPlaceId === place.id}
+                      isLotteryHighlight={highlightedPlaceId === place.id}
+                      onFocusOnMap={handleFocusOnMap}
+                    />
+                  ))}
+                </div>
+
+                {!showAllResults && filteredRestaurants.length > 24 && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllResults(true)}
+                      className="px-6 py-3 rounded-xl bg-white hover:bg-[#FFF4EE] border border-[#E2D9CC] hover:border-[#E85535] text-sm font-semibold text-[#1F1D1A] hover:text-[#C83B1D] transition-all shadow-2xs cursor-pointer tabular-nums"
+                    >
+                      顯示全部 {filteredRestaurants.length} 間餐廳（還有{' '}
+                      {filteredRestaurants.length - 24} 間）
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>
         </div>
       </main>
 
-      {/* Clean Quiet Footer with Google Maps Terms / Privacy Compliance Links */}
+      {/* Clean Quiet Footer */}
       <footer className="mt-12 border-t border-[#E8DFD3] bg-[#F4EFE6]/70">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#6B645B]">
           <div className="flex items-center gap-2">
@@ -551,22 +578,14 @@ function FoodMapWorkspace() {
             <span>https://www.foodmap.app</span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
-            <span>地圖與店家資訊由 Google Maps Platform 提供</span>
+            <span>互動地圖採用 OpenStreetMap 與 Leaflet 開源圖資</span>
             <a
-              href="https://maps.google.com/help/terms_maps/?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
+              href="https://www.openstreetmap.org/copyright"
               target="_blank"
               rel="noopener noreferrer"
               className="underline hover:text-[#1F1D1A] transition-colors"
             >
-              Google Maps 服務條款
-            </a>
-            <a
-              href="https://policies.google.com/privacy?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline hover:text-[#1F1D1A] transition-colors"
-            >
-              隱私權政策
+              OpenStreetMap 授權
             </a>
           </div>
         </div>
@@ -583,50 +602,5 @@ function FoodMapWorkspace() {
         onRedraw={() => startRestaurantLottery(winner?.id)}
       />
     </div>
-  );
-}
-
-export default function App() {
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
-
-  // Top-level quota exceeded listener persists across child component unmounts
-  useEffect(() => {
-    const handleQuotaExceeded = () => {
-      setQuotaExceeded(true);
-    };
-    window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
-    return () => {
-      window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
-    };
-  }, []);
-
-  return (
-    <>
-      {quotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-
-      <APIProvider
-        apiKey={MAPS_API_KEY}
-        language="zh-TW"
-        region="TW"
-        libraries={['places', 'marker']}
-      >
-        <FoodMapWorkspace />
-      </APIProvider>
-    </>
   );
 }

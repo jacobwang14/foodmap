@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { Clock, ExternalLink, MapPin, Navigation, Star, UtensilsCrossed } from 'lucide-react';
+import { Clock, ExternalLink, MapPin, Navigation, Star } from 'lucide-react';
 import { FOOD_CATEGORIES, type RestaurantPlace } from '../types/foodmap';
 import { buildGoogleMapsUrl, formatDistance } from '../utils/geo';
 
@@ -16,23 +15,18 @@ export function RestaurantCard({
   isLotteryHighlight,
   onFocusOnMap,
 }: RestaurantCardProps) {
-  const [imgFailed, setImgFailed] = useState(false);
   const category = FOOD_CATEGORIES.find((c) => c.id === place.categoryId);
 
   const openStatusText = place.isOpen24Hours
     ? '24小時營業'
-    : place.isOpenNow === true
+    : place.isOpenNow
       ? '營業中'
-      : place.isOpenNow === false
-        ? '休息中'
-        : '營業時間依現場';
+      : '休息中';
 
   const openStatusClass =
-    place.isOpen24Hours || place.isOpenNow === true
+    place.isOpen24Hours || place.isOpenNow
       ? 'text-[#147A50] font-semibold'
-      : place.isOpenNow === false
-        ? 'text-[#78716C] font-medium'
-        : 'text-[#6B645B]';
+      : 'text-[#78716C] font-medium';
 
   const mapsUrl = buildGoogleMapsUrl(place);
 
@@ -46,32 +40,32 @@ export function RestaurantCard({
             : 'border-[#EBE4DA] hover:border-[#D9CBB9] hover:-translate-y-0.5 hover:shadow-[0_16px_32px_-16px_rgba(31,29,26,0.16)]'
       }`}
     >
-      {/* Photo area with resilient fallback & Google author attribution */}
-      <div className="relative h-44 w-full bg-[#F3ECE1] overflow-hidden shrink-0">
-        {place.photoUrl && !imgFailed ? (
-          <>
-            <img
-              src={place.photoUrl}
-              alt={`${place.name} 餐廳實景`}
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              onError={() => setImgFailed(true)}
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-            />
-            {place.photoAttributions.length > 0 && (
-              <div className="absolute bottom-1.5 right-2 bg-black/55 backdrop-blur-xs text-[10px] text-white/90 px-2 py-0.5 rounded">
-                照片：{place.photoAttributions[0].displayName}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#F7EFE4] to-[#EDE2D3] text-[#8D7F70] px-4 text-center">
-            <UtensilsCrossed className="w-7 h-7 mb-2 text-[#C96446]/70" />
-            <span className="text-xs font-medium line-clamp-1">
-              {category?.label ?? '精選美食'} · {place.name}
-            </span>
+      {/* Warm Editorial Culinary Header Banner (Zero broken image risk) */}
+      <div
+        className={`relative px-5 py-4 bg-gradient-to-br ${
+          category?.accentGradient ?? 'from-[#F7EFE4] to-[#EDE2D3]'
+        } border-b border-[#EFE6DA]`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div
+              className={`text-xs font-semibold ${
+                category?.accentText ?? 'text-[#7A4A22]'
+              }`}
+            >
+              {category?.label ?? '精選美食'} · {place.district}
+            </div>
+            <p className="mt-1.5 text-xs text-[#4F4338] leading-relaxed line-clamp-2">
+              {place.highlight}
+            </p>
           </div>
-        )}
+          <span
+            aria-hidden="true"
+            className="text-3xl leading-none shrink-0 select-none transition-transform duration-200 group-hover:scale-110"
+          >
+            {category?.emoji ?? '🍽️'}
+          </span>
+        </div>
       </div>
 
       {/* Card Body */}
@@ -99,42 +93,19 @@ export function RestaurantCard({
         </h3>
 
         {/* Address & Hours */}
-        <div className="mt-2 space-y-1 text-xs text-[#6B645B]">
+        <div className="mt-2.5 space-y-1.5 text-xs text-[#6B645B]">
           <p className="flex items-start gap-1.5 leading-relaxed">
             <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#9A9084]" />
             <span className="line-clamp-2">{place.address}</span>
           </p>
-          {place.todayHoursText && (
-            <p className="flex items-start gap-1.5 leading-relaxed">
-              <Clock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#9A9084]" />
-              <span className="line-clamp-1">{place.todayHoursText}</span>
-            </p>
-          )}
+          <p className="flex items-start gap-1.5 leading-relaxed">
+            <Clock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#9A9084]" />
+            <span className="line-clamp-1">
+              {place.todayHoursText}
+              {place.isOpenLateNight && !place.isOpen24Hours ? '（深夜營業）' : ''}
+            </span>
+          </p>
         </div>
-
-        {/* Provider Attributions if returned by Places API */}
-        {place.placeAttributions.length > 0 && (
-          <div className="mt-2 text-[11px] text-[#8C8378]">
-            資料來源：
-            {place.placeAttributions.map((attr, idx) => (
-              <span key={`${attr.provider}-${idx}`}>
-                {idx > 0 ? '、' : ''}
-                {attr.providerURI ? (
-                  <a
-                    href={attr.providerURI}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline hover:text-[#1F1D1A]"
-                  >
-                    {attr.provider}
-                  </a>
-                ) : (
-                  attr.provider
-                )}
-              </span>
-            ))}
-          </div>
-        )}
 
         {/* Action Row */}
         <div className="mt-auto pt-4 flex items-center gap-2.5 border-t border-[#F2ECE2]">
@@ -153,7 +124,7 @@ export function RestaurantCard({
             rel="noopener noreferrer"
             className="flex-[1.35] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#1F1D1A] hover:bg-[#E85535] text-white text-xs font-semibold transition-colors whitespace-nowrap"
           >
-            <span>前往 Google Maps</span>
+            <span>在 Google Maps 中開啟</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>
